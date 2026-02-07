@@ -23,7 +23,7 @@ class StockDataMixin:
     def query_history_k_data_plus(self, code, fields, start_date, end_date, 
                                  frequency="d", adjustflag="3", use_cache=True):
         """
-        获取历史K线数据（带缓存）
+        获取历史K线数据（带智能缓存和增量更新）
         与BaoStock API完全兼容
         """
         # 生成缓存键
@@ -36,16 +36,101 @@ class StockDataMixin:
             adjustflag=adjustflag
         )
         
-        # 检查缓存
+        # 1. 检查内存缓存
+        result_data = pd.DataFrame()
         if use_cache:
             cached_data = self._get_from_cache(cache_key)
             if cached_data is not None:
-                logger.info(f"从缓存获取K线数据: {code}, {frequency}")
-                # 转换为BaoStock结果格式
-                return self._convert_to_baostock_result(cached_data)
+                # 检查缓存数据是否完全覆盖请求范围
+                fully_covered, missing_dates = self._check_data_coverage(
+                    cached_data, start_date, end_date, date_column='date'
+                )
+                
+                if fully_covered:
+                    logger.info(f"从缓存获取K线数据（完全覆盖）: {code}, {frequency}")
+                    # 转换为BaoStock结果格式
+                    return self._convert_to_baostock_result(cached_data)
+                elif not missing_dates:
+                    # 缓存数据为空或无法检查覆盖范围
+                    logger.info(f"从缓存获取K线数据（部分）: {code}, {frequency}")
+                    result_data = cached_data
+                else:
+                    # 缓存部分命中，继续获取缺失数据
+                    logger.info(f"缓存部分命中 {code}: {len(cached_data)} 条数据，缺失 {len(missing_dates)} 个交易日")
+                    result_data = cached_data
         
-        # 从BaoStock获取数据
-        logger.info(f"从BaoStock获取K线数据: {code}, {frequency}")
+        # 2. 检查数据库缓存
+        if not result_data.empty:
+            db_data = self._get_from_database(cache_key)
+            if db_data is not None:
+                # 合并数据库缓存数据
+                result_data = self._merge_dataframes(result_data, db_data, date_column='date')
+        
+        # 3. 检查数据覆盖范围
+        if not result_data.empty:
+            fully_covered, missing_dates = self._check_data_coverage(
+                result_data, start_date, end_date, date_column='date'
+            )
+            
+            if fully_covered:
+                logger.info(f"缓存数据完全覆盖请求范围，跳过API调用")
+                # 更新缓存
+                if use_cache:
+                    self._set_to_memory_cache(cache_key, result_data)
+                # 转换为BaoStock结果格式
+                return self._convert_to_baostock_result(result_data)
+            
+            if missing_dates:
+                # 只获取缺失的日期范围
+                missing_start = missing_dates[0]
+                missing_end = missing_dates[-1]
+                logger.info(f"增量获取缺失日期范围: {missing_start} - {missing_end}")
+                
+                # 从BaoStock获取缺失数据
+                try:
+                    start_time = time.time()
+                    rs = bs.query_history_k_data_plus(
+                        code,
+                        fields,
+                        start_date=missing_start,
+                        end_date=missing_end,
+                        frequency=frequency,
+                        adjustflag=adjustflag
+                    )
+                    
+                    # 记录API调用
+                    with self.performance_metrics_lock:
+                        self.performance_metrics['api_calls'] += 1
+                    
+                    # 处理结果
+                    data_list = []
+                    while (rs.error_code == '0') & rs.next():
+                        data_list.append(rs.get_row_data())
+                    
+                    if data_list:
+                        new_df = pd.DataFrame(data_list, columns=rs.fields)
+                        
+                        # 合并数据
+                        result_data = self._merge_dataframes(result_data, new_df, date_column='date')
+                        
+                        # 写入缓存
+                        if use_cache:
+                            self._set_to_memory_cache(cache_key, result_data)
+                            self._set_to_database(cache_key, result_data)
+                            self._set_to_file(cache_key, result_data)
+                        
+                        logger.info(f"增量更新成功，合并后共 {len(result_data)} 条数据")
+                        
+                        # 转换为BaoStock结果格式
+                        return self._convert_to_baostock_result(result_data)
+                    
+                except Exception as e:
+                    logger.error(f"增量获取数据失败: {e}")
+                    # 如果增量获取失败，尝试获取完整范围
+                    logger.info(f"增量获取失败，尝试获取完整日期范围: {start_date} - {end_date}")
+        
+        # 4. 从BaoStock获取完整数据（缓存为空或增量获取失败时）
+        logger.info(f"从BaoStock获取K线数据（完整范围）: {code}, {frequency}")
         
         try:
             # 调用BaoStock API
@@ -70,6 +155,10 @@ class StockDataMixin:
             
             if data_list:
                 df = pd.DataFrame(data_list, columns=rs.fields)
+                
+                # 如果有缓存数据，合并
+                if not result_data.empty:
+                    df = self._merge_dataframes(result_data, df, date_column='date')
                 
                 # 写入缓存
                 if use_cache:

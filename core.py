@@ -554,3 +554,132 @@ BaoStock数据缓存系统核心类
         lg = bs.logout()
         logger.info(f"BaoStock登出: {lg.error_code} - {lg.error_msg}")
         return lg
+    
+    def _check_data_coverage(self, data: pd.DataFrame, start_date: str, end_date: str, date_column: str = 'date'):
+        """
+        检查缓存数据是否覆盖请求范围
+        
+        Args:
+            data: 缓存的数据
+            start_date: 请求的开始日期
+            end_date: 请求的结束日期
+            date_column: 日期列名（默认为'date'）
+            
+        Returns:
+            (fully_covered, missing_dates)
+            - fully_covered: 是否完全覆盖
+            - missing_dates: 缺失的日期列表
+        """
+        if data.empty or date_column not in data.columns:
+            return False, []
+        
+        try:
+            # 创建数据副本以避免修改原始数据
+            data_copy = data.copy()
+            
+            # 转换日期格式
+            if not pd.api.types.is_datetime64_any_dtype(data_copy[date_column]):
+                data_copy[date_column] = pd.to_datetime(data_copy[date_column], errors='coerce')
+            
+            # 过滤掉无效日期
+            data_copy = data_copy[data_copy[date_column].notna()]
+            
+            if data_copy.empty:
+                return False, []
+            
+            # 获取缓存数据的日期范围
+            cached_start = data_copy[date_column].min()
+            cached_end = data_copy[date_column].max()
+            
+            # 转换请求日期（处理可能的空值）
+            request_start = pd.to_datetime(start_date, errors='coerce') if start_date else None
+            request_end = pd.to_datetime(end_date, errors='coerce') if end_date else None
+            
+            # 检查是否完全覆盖
+            if request_start is not None and request_end is not None:
+                if cached_start <= request_start and cached_end >= request_end:
+                    logger.debug(f"缓存数据完全覆盖请求范围: {cached_start} ~ {cached_end}")
+                    return True, []
+                
+                # 生成请求的日期范围
+                requested_dates = pd.date_range(start=request_start, end=request_end, freq='D')
+                
+                # 计算缺失的日期
+                cached_dates = set(data_copy[date_column].dt.date)
+                missing_dates = []
+                for date in requested_dates:
+                    if date.date() not in cached_dates:
+                        missing_dates.append(date.strftime('%Y-%m-%d'))
+                
+                if missing_dates:
+                    logger.debug(f"缓存数据部分覆盖，缺失 {len(missing_dates)} 个日期")
+                    logger.debug(f"   缓存范围: {cached_start} ~ {cached_end}")
+                    logger.debug(f"   请求范围: {request_start} ~ {request_end}")
+                    logger.debug(f"   缺失日期: {missing_dates[:5]}{'...' if len(missing_dates) > 5 else ''}")
+                
+                return False, missing_dates
+            else:
+                return False, []
+            
+        except Exception as e:
+            logger.error(f"检查数据覆盖范围失败: {e}")
+            return False, []
+    
+    def _merge_dataframes(self, df1: pd.DataFrame, df2: pd.DataFrame, date_column: str = 'date'):
+        """
+        合并两个DataFrame，去重并按日期排序
+        
+        Args:
+            df1: 第一个DataFrame
+            df2: 第二个DataFrame
+            date_column: 日期列名（默认为'date'）
+            
+        Returns:
+            合并后的DataFrame
+        """
+        if df1.empty:
+            return df2.copy() if not df2.empty else pd.DataFrame()
+        
+        if df2.empty:
+            return df1.copy()
+        
+        try:
+            # 创建数据副本以避免修改原始数据
+            df1_clean = df1.copy()
+            df2_clean = df2.copy()
+            
+            # 过滤掉空列或全NA列
+            df1_clean = df1_clean.dropna(axis=1, how='all')
+            df2_clean = df2_clean.dropna(axis=1, how='all')
+            
+            # 确保两DataFrame有相同的列顺序
+            common_columns = sorted(set(df1_clean.columns) & set(df2_clean.columns))
+            if common_columns:
+                df1_clean = df1_clean[common_columns]
+                df2_clean = df2_clean[common_columns]
+            
+            # 合并数据
+            merged = pd.concat([df1_clean, df2_clean], ignore_index=True)
+            
+            # 去重（基于日期列）
+            if date_column in merged.columns:
+                # 确保日期列是datetime类型
+                try:
+                    if not pd.api.types.is_datetime64_any_dtype(merged[date_column]):
+                        merged[date_column] = pd.to_datetime(merged[date_column])
+                except Exception as e:
+                    logger.debug(f"转换日期列失败: {e}")
+                
+                merged = merged.drop_duplicates(subset=[date_column], keep='last')
+                
+                # 按日期排序
+                merged = merged.sort_values(date_column).reset_index(drop=True)
+            
+            logger.debug(f"合并DataFrame: df1({len(df1)}行) + df2({len(df2)}行) = merged({len(merged)}行)")
+            
+            return merged
+            
+        except Exception as e:
+            logger.error(f"合并DataFrame失败: {e}")
+            # 如果合并失败，返回非空的DataFrame
+            return df1 if not df1.empty else df2
