@@ -6,6 +6,7 @@ BaoStock数据缓存系统
 from .core import BaoStockDataCache
 from .stock_data import BaoStockCacheSystem
 from .market_data import BaoStockMarketCache
+from .financial_data import BaoStockFinancialCache
 from .utils import (
     format_date,
     get_date_range,
@@ -58,6 +59,30 @@ def patch_baostock(data_root=None):
     bs.query_all_stocks = MethodType(
         cache_system.query_all_stocks, cache_system
     )
+    bs.query_profit_data = MethodType(
+        cache_system.query_profit_data, cache_system
+    )
+    bs.query_operation_data = MethodType(
+        cache_system.query_operation_data, cache_system
+    )
+    bs.query_growth_data = MethodType(
+        cache_system.query_growth_data, cache_system
+    )
+    bs.query_balance_data = MethodType(
+        cache_system.query_balance_data, cache_system
+    )
+    bs.query_cash_flow_data = MethodType(
+        cache_system.query_cash_flow_data, cache_system
+    )
+    bs.query_dividend_data = MethodType(
+        cache_system.query_dividend_data, cache_system
+    )
+    bs.query_dupont_data = MethodType(
+        cache_system.query_dupont_data, cache_system
+    )
+    bs.query_adjust_factor = MethodType(
+        cache_system.query_adjust_factor, cache_system
+    )
     
     return cache_system
 
@@ -66,6 +91,7 @@ __all__ = [
     "BaoStockDataCache",
     "BaoStockCacheSystem",
     "BaoStockMarketCache",
+    "BaoStockFinancialCache",
     "patch_baostock",
     "format_date",
     "get_date_range",

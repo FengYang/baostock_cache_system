@@ -11,6 +11,7 @@ import baostock as bs
 
 from .core import BaoStockDataCache
 from .market_data import MarketDataMixin
+from .financial_data import FinancialDataMixin
 
 logger = logging.getLogger(__name__)
 
@@ -292,7 +293,7 @@ class StockDataMixin:
 
 
 # 合并核心类和混入类
-class BaoStockCacheSystem(BaoStockDataCache, StockDataMixin, MarketDataMixin):
+class BaoStockCacheSystem(BaoStockDataCache, StockDataMixin, MarketDataMixin, FinancialDataMixin):
     """
 BaoStock数据缓存系统主类
     """
