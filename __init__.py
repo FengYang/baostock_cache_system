@@ -46,6 +46,18 @@ def patch_baostock(data_root=None):
     bs.query_trade_dates = MethodType(
         cache_system.query_trade_dates, cache_system
     )
+    bs.query_hs300_stocks = MethodType(
+        cache_system.query_hs300_stocks, cache_system
+    )
+    bs.query_zz500_stocks = MethodType(
+        cache_system.query_zz500_stocks, cache_system
+    )
+    bs.query_sz50_stocks = MethodType(
+        cache_system.query_sz50_stocks, cache_system
+    )
+    bs.query_all_stocks = MethodType(
+        cache_system.query_all_stocks, cache_system
+    )
     
     return cache_system
 
