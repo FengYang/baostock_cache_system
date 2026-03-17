@@ -1,2 +1,0 @@
-[console_scripts]
-baostock-cache = baostock_cache_system.cli:main
