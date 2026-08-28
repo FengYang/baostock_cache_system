@@ -1,3 +1,5 @@
+
+
 # BaoStock Cache System
 
 BaoStock数据缓存系统 - 本地多级缓存机制
@@ -40,6 +42,7 @@ pip install baostock_cache_system
 
 ```python
 from baostock_cache_system import BaoStockCacheSystem
+import pandas as pd
 
 # 初始化缓存系统
 bs = BaoStockCacheSystem(
